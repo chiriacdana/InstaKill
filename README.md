@@ -74,6 +74,45 @@ Why these weights: they are the weights I tuned in the Week 4 lab (MovieLens). T
 
 **Complexity of one `GET /feed` request** (C = number of candidates, k = `limit`): reading the posts, follows and likes and building the signals is O(C), scoring every candidate is O(C), and the heap keeps only the best k, so it is O(C log k). In total one request is **O(C log k)** (sorting everything would be O(C log C)). The first thing I would precompute is the number of likes per post (popularity): today every request counts all likes with a `GROUP BY`; a stored counter per post would make that a lookup.
 
+## CRUD, MovieLens seeder and learned feed (Week 5)
+
+### CRUD
+
+Four resources, each split into API edge (`app/api/`), service (`app/services/`) and repository (`app/db/`). Contract: `docs/api-contract.md`.
+
+| Resource | Endpoints |
+|---|---|
+| users | `POST /users`, `GET /users/{id}`, `GET /users`, `PATCH /users/{id}`, `DELETE /users/{id}` |
+| posts | `POST /posts`, `GET /posts/{id}`, `GET /posts`, `PATCH /posts/{id}`, `DELETE /posts/{id}` |
+| follows | `POST /follows`, `DELETE /follows/{follower_id}/{followee_id}`, `GET /users/{id}/following`, `GET /users/{id}/followers` |
+| likes | `POST /likes`, `DELETE /likes/{user_id}/{post_id}` (every like stores its `created_at`) |
+
+Foreign keys are switched on for every connection (`PRAGMA foreign_keys = ON`); follow and like pairs are unique (primary keys). Deleting a user also deletes their posts, follows and likes; deleting a post deletes its likes. Posts got a `genres` column (`"Comedy|Drama"`), filled by the MovieLens seeder; posts created through the API have no genres. The schema changed, so delete an old `instakill.db` before seeding again.
+
+### MovieLens seeder
+
+```bash
+PYTHONPATH=. .venv/bin/python scripts/seed_movielens.py path/to/ml-latest-small.zip
+```
+
+It reads the zip you downloaded (the data is never committed) and replaces the content of the database. Mapping:
+
+- **users:** the 200 MovieLens users with the most likes, named `ml_<userId>`.
+- **posts:** the 2 000 movies those users liked most. Content = title, genres = movie genres. A post appears the first time one of the 200 users rated the movie: that time is `created_at`, and that user is the author.
+- **likes:** every rating of 4 or more by those users on those movies, with the rating's timestamp as `created_at`.
+- **follows (our rule):** user A follows user B once A has liked 3 posts written by B; the follow's `created_at` is the time of that third like. Nobody follows themselves.
+
+It is deterministic and idempotent: the tables are emptied and refilled in one transaction with fixed ids, so two runs give the same database. With the course zip it creates 200 users, 2 000 posts, 30 684 likes and 2 800 follows.
+
+### `strategy=learned`
+
+`GET /feed?user_id=<int>&strategy=learned` ranks the candidates (same candidates as `for_you`) by the probability of a like predicted by the network trained in the Week 5 lab (`week05/solution.ipynb`).
+
+- `models/like_model.npz` is copied by hand from the lab. It holds the weights, `mu`/`sd`, the signal order and the signal constants. It is loaded once at startup (`app/main.py`); if the file is missing, only `strategy=learned` answers `503`.
+- `app/feed/learned.py`: the pure `predict(model, features)` (NumPy only, the same code as the lab) and `compute_signals`, the six signals (freshness, affinity, popularity, activity, lifetime, age) with the formulas of the lab's `LiveSignals.features` and the constants read from the model file. Signals and scores are computed for all candidates at once, with no Python loop per post.
+- `app/services/feed_service.py` gathers posts and likes, turns them into arrays and keeps the best `limit` (score descending, then `post_id` ascending).
+- Tests: `tests/test_learned.py` checks `predict` against the three golden rows printed by the notebook and the signals against the notebook's self-check example.
+
 ## Milestones (see masterplan.md for full details)
 
 W1 Repo+API → W3 CRUD+DB → W4 Feed v0 → W7 Baseline+eval plan → W9 ML+pretrained feature → W11 Profile+optimize → W13 Feature freeze+E2E → W14 Red-team+Demo Day.

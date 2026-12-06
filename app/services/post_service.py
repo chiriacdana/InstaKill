@@ -1,11 +1,14 @@
 """Application service for posts.
 
 Coordinates application behavior around the existing domain models in
-app/domain/models.py. It contains no HTTP handling and no SQLite calls.
+app/domain/models.py. It contains no HTTP handling and no SQLite calls:
+storage goes through app/db/post_repository.py.
 """
 from pydantic import BaseModel
 
+from app.db import post_repository, user_repository
 from app.domain.models import Post
+from app.services.errors import NotFoundError
 
 MAX_CONTENT_LENGTH = 280
 
@@ -33,3 +36,34 @@ def prepare_new_post(request: NewPostRequest) -> Post:
     if request.user_id <= 0:
         raise InvalidPostError("user_id must be a positive integer")
     return Post(user_id=request.user_id, content=content)
+
+
+def create_post(request: NewPostRequest) -> Post:
+    """Validate, check that the author exists, and save the post (contract: docs/api-contract.md)."""
+    post = prepare_new_post(request)
+    if user_repository.get_user(post.user_id) is None:
+        raise NotFoundError("user not found")
+    return post_repository.create_post(post)
+
+
+def get_post(post_id: int) -> Post:
+    post = post_repository.get_post(post_id)
+    if post is None:
+        raise NotFoundError("post not found")
+    return post
+
+
+def list_posts(limit: int, offset: int, user_id: int | None = None) -> list[Post]:
+    return post_repository.list_posts_page(limit, offset, user_id)
+
+
+def edit_post(post_id: int, content: str) -> Post:
+    """Change the content of a post, with the same content rules as a new post."""
+    current = get_post(post_id)
+    checked = prepare_new_post(NewPostRequest(user_id=current.user_id, content=content))
+    return post_repository.update_content(post_id, checked.content)
+
+
+def delete_post(post_id: int) -> None:
+    if not post_repository.delete_post(post_id):
+        raise NotFoundError("post not found")

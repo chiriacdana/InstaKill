@@ -33,3 +33,12 @@ def count_likes_per_post() -> dict[int, int]:
             'SELECT post_id, COUNT(*) AS n FROM "like" GROUP BY post_id'
         ).fetchall()
     return {row["post_id"]: row["n"] for row in rows}
+
+
+def list_likes() -> list[tuple[int, int, str]]:
+    """Every like as (user_id, post_id, created_at), oldest first."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            'SELECT user_id, post_id, created_at FROM "like" ORDER BY created_at, user_id, post_id'
+        ).fetchall()
+    return [(row["user_id"], row["post_id"], row["created_at"]) for row in rows]

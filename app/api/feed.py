@@ -2,10 +2,10 @@
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from app.services.feed_service import UserNotFoundError, get_feed
+from app.services.feed_service import ModelUnavailableError, UserNotFoundError, get_feed
 
 router = APIRouter()
 
@@ -28,16 +28,21 @@ class FeedResponse(BaseModel):
 
 @router.get("/feed", response_model=FeedResponse, response_model_exclude_none=True)
 def feed(
+    request: Request,
     user_id: Annotated[int, Query(description="The user whose feed is requested")],
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = 20,
-    strategy: Literal["for_you", "chronological"] = "for_you",
+    strategy: Literal["for_you", "chronological", "learned"] = "for_you",
 ) -> FeedResponse:
     # SQLite stores created_at as UTC without a timezone, so "now" is naive UTC too.
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     try:
-        items = get_feed(user_id, limit, strategy, now)
+        # like_model.npz is loaded once at startup (app/main.py); None if the file is missing.
+        model = getattr(request.app.state, "like_model", None)
+        items = get_feed(user_id, limit, strategy, now, model)
     except UserNotFoundError:
         raise HTTPException(status_code=404, detail="user not found")
+    except ModelUnavailableError:
+        raise HTTPException(status_code=503, detail="learned model not available")
     return FeedResponse(
         user_id=user_id,
         strategy=strategy,

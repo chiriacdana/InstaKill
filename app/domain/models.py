@@ -14,4 +14,5 @@ class Post(BaseModel):
     id: int | None = None
     user_id: int
     content: str
+    genres: list[str] = []
     created_at: datetime | None = None

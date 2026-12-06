@@ -6,3 +6,6 @@ __pycache__/
 .idea/
 *.egg-info/
 .DS_Store
+# MovieLens data is downloaded by each student and never committed
+ml-latest-small/
+ml-latest-small*.zip

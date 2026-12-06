@@ -1,6 +1,6 @@
 # API contracts
 
-## `GET /feed` (implemented in Week 4)
+## `GET /feed` (implemented in Week 4, `learned` added in Week 5)
 
 The personal feed of a user. Implemented in `app/api/feed.py`; it uses
 `app/services/feed_service.py` and the pure ranking function in `app/feed/ranking.py`.
@@ -8,14 +8,14 @@ The personal feed of a user. Implemented in `app/api/feed.py`; it uses
 ### Request
 
 ```text
-GET /feed?user_id=<int>&limit=<1..50>&strategy=for_you|chronological
+GET /feed?user_id=<int>&limit=<1..50>&strategy=for_you|chronological|learned
 ```
 
 | Parameter  | Type    | Rules                                                              |
 |------------|---------|--------------------------------------------------------------------|
 | `user_id`  | integer | Required. Must belong to an existing user.                         |
 | `limit`    | integer | Optional, default `20`. Between `1` and `50` (inclusive).          |
-| `strategy` | string  | Optional, default `for_you`. One of `for_you`, `chronological`.    |
+| `strategy` | string  | Optional, default `for_you`. One of `for_you`, `chronological`, `learned`. |
 
 Example: `GET /feed?user_id=1&limit=2`
 
@@ -53,6 +53,9 @@ Example: `GET /feed?user_id=1&limit=2`
 - `chronological`: posts have no `score`. They are ordered by `created_at` (newest first); equal
   times by `post_id` ascending.
 - A user who follows nobody still gets a feed (ordered by freshness and popularity only).
+- `learned`: every post has a `score` between 0 and 1, the probability of a like predicted by the
+  Week 5 network (`models/like_model.npz`) from six signals (see README, "strategy=learned").
+  Ordered by `score` descending; equal scores by `post_id` ascending.
 
 ### Validation and error cases
 
@@ -61,7 +64,8 @@ Example: `GET /feed?user_id=1&limit=2`
 | `404`  | No user exists with the given `user_id`         | `{"detail": "user not found"}`                                       |
 | `422`  | `user_id` is missing or not a number            | `{"detail": [{"loc": ["query", "user_id"], "msg": "Field required"}]}` |
 | `422`  | `limit` is below 1, above 50 or not a number    | `{"detail": [{"loc": ["query", "limit"], "msg": "Input should be less than or equal to 50"}]}` |
-| `422`  | `strategy` is not `for_you` or `chronological`  | `{"detail": [{"loc": ["query", "strategy"], "msg": "Input should be 'for_you' or 'chronological'"}]}` |
+| `422`  | `strategy` is not `for_you`, `chronological` or `learned` | `{"detail": [{"loc": ["query", "strategy"], "msg": "Input should be 'for_you', 'chronological' or 'learned'"}]}` |
+| `503`  | `strategy=learned` but `models/like_model.npz` was missing at startup | `{"detail": "learned model not available"}` |
 
 ---
 
@@ -117,10 +121,10 @@ Example: `GET /search?q=cosine%20search&limit=3`
 
 ---
 
-## `POST /posts` (planned in Week 2, not implemented)
+## `POST /posts` (planned in Week 2, implemented in Week 5)
 
-Written contract for a future endpoint. It is **not implemented yet**.
-The endpoint will use `prepare_new_post` from `app/services/post_service.py`.
+Implemented in `app/api/posts.py`; it uses `prepare_new_post` and `create_post` from
+`app/services/post_service.py`.
 
 ### Request
 
@@ -147,6 +151,7 @@ The endpoint will use `prepare_new_post` from `app/services/post_service.py`.
   "id": 42,
   "user_id": 1,
   "content": "My first InstaKill post",
+  "genres": [],
   "created_at": "2026-12-06T20:00:00"
 }
 ```
@@ -160,3 +165,47 @@ The endpoint will use `prepare_new_post` from `app/services/post_service.py`.
 | `422`  | `content` is longer than 280 characters                 | `{"detail": "content must be at most 280 characters"}`         |
 | `422`  | `user_id` is zero or negative                           | `{"detail": "user_id must be a positive integer"}`             |
 | `404`  | No user exists with the given `user_id`                 | `{"detail": "user not found"}`                                 |
+
+---
+
+## CRUD endpoints (implemented in Week 5)
+
+Implemented in `app/api/users.py`, `app/api/posts.py` and `app/api/social.py`. Bodies are JSON.
+A user is returned as `{"id", "username", "created_at"}`, a post as
+`{"id", "user_id", "content", "genres", "created_at"}`.
+
+### Users
+
+| Request | Success | Errors |
+|---|---|---|
+| `POST /users` `{"username": "ana"}` | `201` the new user | `422` empty username or longer than 30 characters; `409` username already taken |
+| `GET /users/{id}` | `200` the user | `404` user not found |
+| `GET /users?limit=<1..100>&offset=<0..>` | `200` list ordered by `id` (default `limit` 20, `offset` 0) | `422` bad `limit`/`offset` |
+| `PATCH /users/{id}` `{"username": "ana_m"}` | `200` the changed user | `404`, `409`, `422` as above |
+| `DELETE /users/{id}` | `204`; also deletes the user's posts, follows and likes | `404` user not found |
+
+### Posts
+
+| Request | Success | Errors |
+|---|---|---|
+| `POST /posts` `{"user_id": 1, "content": "..."}` | `201` the new post (see the contract above) | see the table above |
+| `GET /posts/{id}` | `200` the post | `404` post not found |
+| `GET /posts?limit=<1..100>&offset=<0..>&user_id=<int>` | `200` list ordered by `id`; `user_id` keeps only that author's posts | `422` bad `limit`/`offset` |
+| `PATCH /posts/{id}` `{"content": "..."}` | `200` the changed post (same content rules as `POST`) | `404` post not found; `422` empty or longer than 280 characters |
+| `DELETE /posts/{id}` | `204`; also deletes the post's likes | `404` post not found |
+
+### Follows
+
+| Request | Success | Errors |
+|---|---|---|
+| `POST /follows` `{"follower_id": 1, "followee_id": 2}` | `201` `{"follower_id": 1, "followee_id": 2}`; `200` if it already existed | `404` user not found; `422` a user following themselves |
+| `DELETE /follows/{follower_id}/{followee_id}` | `204` | `404` follow not found |
+| `GET /users/{id}/following` | `200` list of `{"id", "username", "followed_at"}` ordered by `id` | `404` user not found |
+| `GET /users/{id}/followers` | `200` same shape | `404` user not found |
+
+### Likes
+
+| Request | Success | Errors |
+|---|---|---|
+| `POST /likes` `{"user_id": 1, "post_id": 5}` | `201` `{"user_id", "post_id", "created_at"}`; `200` with the first like's `created_at` if it already existed | `404` user or post not found |
+| `DELETE /likes/{user_id}/{post_id}` | `204` | `404` like not found |
