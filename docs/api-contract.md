@@ -1,5 +1,70 @@
 # API contracts
 
+## `GET /feed` (implemented in Week 4)
+
+The personal feed of a user. Implemented in `app/api/feed.py`; it uses
+`app/services/feed_service.py` and the pure ranking function in `app/feed/ranking.py`.
+
+### Request
+
+```text
+GET /feed?user_id=<int>&limit=<1..50>&strategy=for_you|chronological
+```
+
+| Parameter  | Type    | Rules                                                              |
+|------------|---------|--------------------------------------------------------------------|
+| `user_id`  | integer | Required. Must belong to an existing user.                         |
+| `limit`    | integer | Optional, default `20`. Between `1` and `50` (inclusive).          |
+| `strategy` | string  | Optional, default `for_you`. One of `for_you`, `chronological`.    |
+
+Example: `GET /feed?user_id=1&limit=2`
+
+### Successful response
+
+`200 OK`
+
+```json
+{
+  "user_id": 1,
+  "strategy": "for_you",
+  "posts": [
+    {
+      "post_id": 6,
+      "user_id": 5,
+      "content": "red-team week is going to be brutal, good luck everyone",
+      "created_at": "2026-09-27T16:36:37",
+      "score": 2.29
+    },
+    {
+      "post_id": 9,
+      "user_id": 2,
+      "content": "just shipped a cosine similarity search, feels great",
+      "created_at": "2026-10-26T17:30:38",
+      "score": 1.58
+    }
+  ]
+}
+```
+
+- `posts` has at most `limit` items (fewer if there are fewer candidates).
+- Candidates: all posts except the user's own posts and the posts the user already liked.
+- `for_you`: every post has a `score = 1.5 * freshness + 1.0 * affinity + 2.0 * popularity`
+  (see README, "Feed"). Posts are ordered by `score` descending; equal scores by `post_id` ascending.
+- `chronological`: posts have no `score`. They are ordered by `created_at` (newest first); equal
+  times by `post_id` ascending.
+- A user who follows nobody still gets a feed (ordered by freshness and popularity only).
+
+### Validation and error cases
+
+| Status | When                                            | Example body (`detail` shortened)                                    |
+|--------|-------------------------------------------------|----------------------------------------------------------------------|
+| `404`  | No user exists with the given `user_id`         | `{"detail": "user not found"}`                                       |
+| `422`  | `user_id` is missing or not a number            | `{"detail": [{"loc": ["query", "user_id"], "msg": "Field required"}]}` |
+| `422`  | `limit` is below 1, above 50 or not a number    | `{"detail": [{"loc": ["query", "limit"], "msg": "Input should be less than or equal to 50"}]}` |
+| `422`  | `strategy` is not `for_you` or `chronological`  | `{"detail": [{"loc": ["query", "strategy"], "msg": "Input should be 'for_you' or 'chronological'"}]}` |
+
+---
+
 ## `GET /search` (implemented in Week 3)
 
 Semantic search over the posts stored in the database. Implemented in
