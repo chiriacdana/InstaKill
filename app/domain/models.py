@@ -16,3 +16,4 @@ class Post(BaseModel):
     content: str
     genres: list[str] = []
     created_at: datetime | None = None
+    spam_status: str = "unchecked"

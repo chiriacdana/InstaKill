@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.feed import router as feed_router
+from app.api.funnyfy import router as funnyfy_router
+from app.api.moderation import router as moderation_router
 from app.api.posts import router as posts_router
 from app.api.search import router as search_router
 from app.api.social import router as social_router
@@ -30,6 +32,8 @@ app.include_router(feed_router)
 app.include_router(users_router)
 app.include_router(posts_router)
 app.include_router(social_router)
+app.include_router(funnyfy_router)
+app.include_router(moderation_router)
 
 
 @app.get("/health")

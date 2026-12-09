@@ -152,7 +152,8 @@ Implemented in `app/api/posts.py`; it uses `prepare_new_post` and `create_post` 
   "user_id": 1,
   "content": "My first InstaKill post",
   "genres": [],
-  "created_at": "2026-12-06T20:00:00"
+  "created_at": "2026-12-06T20:00:00",
+  "spam_status": "ok"
 }
 ```
 
@@ -172,7 +173,7 @@ Implemented in `app/api/posts.py`; it uses `prepare_new_post` and `create_post` 
 
 Implemented in `app/api/users.py`, `app/api/posts.py` and `app/api/social.py`. Bodies are JSON.
 A user is returned as `{"id", "username", "created_at"}`, a post as
-`{"id", "user_id", "content", "genres", "created_at"}`.
+`{"id", "user_id", "content", "genres", "created_at", "spam_status"}`.
 
 ### Users
 
@@ -209,3 +210,74 @@ A user is returned as `{"id", "username", "created_at"}`, a post as
 |---|---|---|
 | `POST /likes` `{"user_id": 1, "post_id": 5}` | `201` `{"user_id", "post_id", "created_at"}`; `200` with the first like's `created_at` if it already existed | `404` user or post not found |
 | `DELETE /likes/{user_id}/{post_id}` | `204` | `404` like not found |
+
+---
+
+## `spam_status` (Week 9)
+
+Every post has a `spam_status`: `ok`, `spam` or `unchecked`.
+
+- `POST /posts` and a `PATCH /posts/{id}` that changes the content run the active spam filter
+  (`SPAM_FILTER`, see README) on the content and store the result. A spam post is **flagged, never
+  rejected**: it is still created (`201`) or changed (`200`).
+- `unchecked`: the filter failed (server down, model missing, invalid answer), `SPAM_FILTER=off`, or the
+  post was seeded (the seeders never call a model).
+- `GET /feed` and `GET /search` are unchanged.
+
+---
+
+## `POST /funnyfy` (Week 9)
+
+Asks the local LLM for a funnier version of a text. It returns a **suggestion** and saves nothing.
+Implemented in `app/api/funnyfy.py` and `app/llm/funnyfy.py`. The model must answer through the tool
+`propose_rewrite(rewritten_text, style)`, whose parameters are generated from the Pydantic model
+`ProposeRewrite` (`rewritten_text` 1..500 characters, `style` one of `pun`, `sarcasm`, `absurd`).
+
+Request:
+
+```json
+{"text": "My code worked on the first try"}
+```
+
+`text`: required, 1..500 characters after trimming spaces.
+
+`200 OK`:
+
+```json
+{
+  "original": "My code worked on the first try",
+  "rewritten": "My code worked on the first try. I have called an exorcist.",
+  "style": "absurd",
+  "model": "google/gemma-4-e2b"
+}
+```
+
+| Status | When | Body |
+|---|---|---|
+| `422` | `text` missing, empty or longer than 500 characters | FastAPI validation error |
+| `503` | the LLM server is unreachable, answers with an error, or is slower than `LLM_TIMEOUT_SECONDS` | `{"detail": "the language model is unreachable or too slow"}` |
+| `502` | after one retry there is still no valid `propose_rewrite` call (plain text, another tool, invalid arguments) | `{"detail": "the language model did not return a valid rewrite"}` |
+
+No response contains a stack trace.
+
+---
+
+## `POST /moderation/check` (Week 9)
+
+Runs **both** spam filters on a text and returns each verdict with its latency. Saves nothing.
+Implemented in `app/api/moderation.py`.
+
+Request: `{"text": "..."}`, `text` 1..500 characters after trimming spaces (`422` otherwise).
+
+`200 OK`:
+
+```json
+{
+  "classifier": {"verdict": {"is_spam": true, "probability": 0.98}, "latency_ms": 41.2},
+  "llm": {"verdict": {"is_spam": true, "category": "scam", "reason": "Asks for money."}, "latency_ms": 2310.5}
+}
+```
+
+- `classifier` is `mshenoda/roberta-spam`, `llm` is the structured-output request from the Week 9 lab.
+- `category` is one of `none`, `scam`, `promotion`, `engagement_bait`.
+- A filter that fails returns `"verdict": null` (its `latency_ms` is still reported); the other one still answers.

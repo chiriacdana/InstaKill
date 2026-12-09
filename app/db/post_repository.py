@@ -4,7 +4,7 @@ import sqlite3
 from app.db.database import get_connection
 from app.domain.models import Post
 
-_COLUMNS = "id, user_id, content, genres, created_at"
+_COLUMNS = "id, user_id, content, genres, created_at, spam_status"
 
 
 def _to_post(row: sqlite3.Row) -> Post:
@@ -45,15 +45,16 @@ def create_post(post: Post) -> Post:
     """Save a new post (created_at is set by the database) and return it with its id."""
     with get_connection() as conn:
         cursor = conn.execute(
-            "INSERT INTO post (user_id, content, genres) VALUES (?, ?, ?)",
-            (post.user_id, post.content, "|".join(post.genres)),
+            "INSERT INTO post (user_id, content, genres, spam_status) VALUES (?, ?, ?, ?)",
+            (post.user_id, post.content, "|".join(post.genres), post.spam_status),
         )
     return get_post(cursor.lastrowid)
 
 
-def update_content(post_id: int, content: str) -> Post | None:
+def update_content(post_id: int, content: str, spam_status: str) -> Post | None:
     with get_connection() as conn:
-        conn.execute("UPDATE post SET content = ? WHERE id = ?", (content, post_id))
+        conn.execute("UPDATE post SET content = ?, spam_status = ? WHERE id = ?",
+                     (content, spam_status, post_id))
     return get_post(post_id)
 
 

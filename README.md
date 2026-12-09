@@ -113,6 +113,57 @@ It is deterministic and idempotent: the tables are emptied and refilled in one t
 - `app/services/feed_service.py` gathers posts and likes, turns them into arrays and keeps the best `limit` (score descending, then `post_id` ascending).
 - Tests: `tests/test_learned.py` checks `predict` against the three golden rows printed by the notebook and the signals against the notebook's self-check example.
 
+## Tool calling and two spam filters (Week 9)
+
+### Configuration
+
+Read from environment variables, never hardcoded (`app/config.py`):
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `LLM_URL` | full URL of the chat completions endpoint | `http://localhost:1234/v1/chat/completions` (LM Studio) |
+| `LLM_MODEL` | model name sent to the server | `google/gemma-4-e2b` |
+| `LLM_TIMEOUT_SECONDS` | how long to wait for the LLM server | `30` |
+| `SPAM_FILTER` | `classifier`, `llm` or `off` | `classifier` |
+
+With Ollama: `LLM_URL=http://localhost:11434/v1/chat/completions` and `LLM_MODEL=gemma4:e2b-it-qat`.
+No hosted or paid API is used and no model file is committed: the classifier (`mshenoda/roberta-spam`,
+about 500 MB) is downloaded on its first use.
+
+### Endpoints
+
+- `POST /funnyfy`: a funnier version of a text, as a suggestion (nothing is saved). The model must answer
+  through the tool `propose_rewrite(rewritten_text, style)`, whose parameters come from the Pydantic model
+  `ProposeRewrite` (`app/llm/funnyfy.py`). `503` if the server is unreachable or too slow, `502` if after one
+  retry there is still no valid tool call.
+- `POST /posts` and `PATCH /posts/{id}` store a `spam_status` (`ok`, `spam`, `unchecked`) and return it.
+  Spam is flagged, never rejected; a failing filter gives `unchecked`. Seeded posts are `unchecked`.
+  `GET /feed` and `GET /search` are unchanged.
+- `POST /moderation/check`: both filters on one text, with their verdicts and latencies. Saves nothing.
+
+Contracts: `docs/api-contract.md`. Choice of filter: `docs/moderation.md`.
+
+### How the code is split
+
+- `app/llm/client.py`: `HttpChatClient`, the adapter for the local OpenAI-compatible server. Any network
+  error, HTTP error or timeout becomes `LLMUnavailableError`.
+- `app/llm/funnyfy.py`: the tool definition, the request and the validation of the tool call.
+- `app/moderation/spam.py`: the interface `SpamFilter.check(text) -> SpamVerdict | None` (`None` = the filter
+  failed) and its implementations `ClassifierSpamFilter`, `LLMSpamFilter` (the lab's structured-output
+  request) and `OffSpamFilter`; `spam_status()` turns a verdict into `ok` / `spam` / `unchecked`.
+- `app/api/deps.py`: picks the filter from `SPAM_FILTER`. The endpoints only receive a `SpamFilter`, so the
+  API code does not know which one is active, and the tests inject fakes.
+- An existing `instakill.db` gets the new `spam_status` column at startup (`init_db()`), with `unchecked`.
+
+### Tests
+
+`pytest` runs everything with **fake** LLM and classifier objects (`tests/fakes.py`, `tests/conftest.py`):
+no network and no model download. Week 9 tests: `tests/test_funnyfy.py`, `tests/test_spam_posts.py`.
+
+**Prompt injection:** the post text only ever goes into the user message, and the model's answer is
+parsed into a `SpamVerdict` whose only effect is the `spam_status` of that same post, so instructions
+inside a post can at most change that post's own verdict.
+
 ## Milestones (see masterplan.md for full details)
 
 W1 Repo+API → W3 CRUD+DB → W4 Feed v0 → W7 Baseline+eval plan → W9 ML+pretrained feature → W11 Profile+optimize → W13 Feature freeze+E2E → W14 Red-team+Demo Day.
